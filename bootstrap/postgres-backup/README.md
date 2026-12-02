@@ -55,9 +55,13 @@ CronJob 由 `.github/workflows/postgres-backup.yaml` 管：`backup.yaml` 合併�
 ## 備份檢查與告警
 
 `.github/workflows/postgres-backup-check.yaml` 每天台北 07:30 在 GitHub 的機器上（不是 Pi 上的 runner）列出 R2 的
-`postgres/`，最新一份超過 26 小時、缺 `globals.sql`、有 0 byte 的 dump、少了前一份有的檔案，或總大小不到前一份的一半，
-就發 Discord。跑在 Pi 之外，Pi 掛掉或被入侵時一樣會發現備份停了。手動跑（`gh workflow run postgres-backup-check.yaml`）
-預設正常時也會發一則，用來測 webhook。
+`postgres/`，最新一份超過 26 小時、缺 `globals.sql`、有 0 byte 的 dump、少了保留期間內出現過的檔案，或總大小不到最近一份
+檔案齊全的一半，就發 🔴；正常時也發一則 🟢（2026-12-02 起，之前只有手動跑才發），沒收到就是檢查沒跑。跑在 Pi 之外，
+Pi 掛掉或被入侵時一樣會發現備份停了。手動跑：`gh workflow run postgres-backup-check.yaml`。
+
+- 上傳中途失敗的那次會留下只有一部分檔案的目錄（bucket lock 刪不掉，7 天後才過期），所以不只跟前一份比：前一份可能就是失敗的那次。
+  刪掉一個資料庫之後，「少了」會一直報到含它的舊備份過期（7 天）。
+- GitHub 的排程會延遲：07:30 的檢查實際常在 11:00 到 20:00 才跑（2026-11 的紀錄）。
 
 GitHub repo → Settings → Secrets and variables → Actions 要有：
 
@@ -65,7 +69,7 @@ GitHub repo → Settings → Secrets and variables → Actions 要有：
 |---|---|
 | `R2_RO_ACCESS_KEY_ID`、`R2_RO_SECRET_ACCESS_KEY` | 另建一把 R2 token：**Object Read only**、只限備份 bucket。不要重用 Pi 那把（那把能寫） |
 | `R2_ACCOUNT_ID`、`R2_BUCKET` | 跟 Secret `r2-backup` 裡的一樣 |
-| `DISCORD_WEBHOOK_URL` | Discord 頻道 → 編輯頻道 → 整合 → Webhook。`deploy-app.yaml` 的部署通知也用這一個 |
+| `DISCORD_WEBHOOK_URL` | Discord 頻道 → 編輯頻道 → 整合 → Webhook。`deploy-app.yaml` 的部署通知也用這一個（有自己 webhook 的 app 除外，見 `deploy-app.yaml` 的 notify） |
 
 ## 還原
 

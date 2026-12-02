@@ -72,15 +72,11 @@ export function messages({ state, down, up }, targets, now, daily) {
   return lines
 }
 
+// 台北時間 MM/DD HH:mm。自己組字串：toLocaleString 的空白字元隨 ICU 版本不同（GitHub 的 Node 與本機就不一樣）。
 function clock(iso) {
-  return new Date(iso).toLocaleString('zh-TW', {
-    timeZone: 'Asia/Taipei',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
+  const t = new Date(new Date(iso).getTime() + 8 * 3_600_000) // 台北 UTC+8，沒有日光節約
+  const p = (n) => String(n).padStart(2, '0')
+  return `${p(t.getUTCMonth() + 1)}/${p(t.getUTCDate())} ${p(t.getUTCHours())}:${p(t.getUTCMinutes())}`
 }
 
 function minutes(from, to) {

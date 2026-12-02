@@ -1,19 +1,26 @@
 # app → namespace / helm release name 對照。
 # 取代 Argo application.yaml 裡的 destination.namespace / metadata.name。
 # release name 必須沿用既有值，才是 in-place 接管而非重裝（見 migration doc §0）。
+# monitor：從外面（Cloudflare）打的健康檢查網址，每個 app 都要有（monitor/ 的 Worker 每 5 分鐘檢查一次、
+# 連不上時發 Discord；漏寫的話 monitor 的測試會擋下 PR）。一般用 chart 的 readiness 路徑 /readyz
+# （popofinder、slipkit、openlawmaker 的 /readyz 會連帶檢查 DB；opencourt 的只回 ok）。
 apps:
   popofinder:
     namespace: popo
     releaseName: popofinder
+    monitor: https://popo.jerrytech.me/readyz
   slipkit:
     namespace: slipkit
     releaseName: slipkit
+    monitor: https://slipkit.jerrytech.me/readyz
   opencourt:
     namespace: opencourt
     releaseName: opencourt
+    monitor: https://opencourt.jerrytech.me/readyz
   openlawmaker:
     namespace: openlawmaker
     releaseName: openlawmaker
+    monitor: https://openlawmaker.org/readyz
     # 部署完清 Cloudflare 快取再預熱（scripts/cdn-refresh.sh，deploy-app.yaml 的 Refresh CDN）。
     cdn:
       zone: openlawmaker.org

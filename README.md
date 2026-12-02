@@ -21,7 +21,7 @@ External traffic is routed through **Cloudflare Tunnel** (Zero Trust) — no Loa
 ```
 .
 ├── apps/
-│   ├── _registry.yaml            # app → namespace / release name map
+│   ├── _registry.yaml            # app → namespace / release name / health-check URL (monitor)
 │   ├── opencourt/values.yaml
 │   ├── openlawmaker/values.yaml
 │   ├── popofinder/values.yaml
@@ -34,6 +34,7 @@ External traffic is routed through **Cloudflare Tunnel** (Zero Trust) — no Loa
 │   ├── postgres/
 │   └── postgres-backup/          # daily pg_dump → Cloudflare R2; applied by postgres-backup.yaml
 ├── charts/app/                   # generic Helm chart for all services
+├── monitor/                      # Cloudflare Worker: checks every app from outside every 5 min → Discord
 ├── scripts/
 │   ├── deploy-app.sh             # helm upgrade wrapper (shared by local & CI)
 │   ├── cdn-refresh.sh            # after deploy: purge the app's Cloudflare cache by hostname, then warm entry pages
@@ -45,7 +46,8 @@ External traffic is routed through **Cloudflare Tunnel** (Zero Trust) — no Loa
     ├── build-runner-image.yaml   # build the arm64 runner image → GHCR (push / manual / workflow_call)
     ├── runner-auto-update.yaml   # daily: bump actions-runner base image → build → restart the runner
     ├── runner-selftest.yaml      # manual: runner tools / in-cluster kubectl & helm / RBAC check
-    └── postgres-backup.yaml      # push to main (or manual): kubectl apply bootstrap/postgres-backup
+    ├── postgres-backup.yaml      # push to main (or manual): kubectl apply bootstrap/postgres-backup
+    └── monitor.yaml              # PR: test the uptime monitor; push to main: deploy it to Cloudflare
 ```
 
 ## CI/CD Flow
@@ -90,6 +92,7 @@ This is a **public** repo whose workflows can deploy through a **self-hosted run
 - Workflows are checked with [zizmor](https://github.com/zizmorcore/zizmor) (`uvx zizmor --offline .github`: no errors or warnings) and [actionlint](https://github.com/rhysd/actionlint).
 - The cluster exposes no Service outside itself: every Service is `ClusterIP`, with no Ingress, NodePort or LoadBalancer. Web traffic and remote SSH come in through Cloudflare Tunnel. `ssh.jerrytech.me` sits behind a Cloudflare Access policy, and sshd accepts public keys only.
 - Secrets are created out-of-band with `kubectl create secret` and never committed.
+- The uptime monitor (`monitor.yaml`) never touches the self-hosted runner: PRs only run its tests on GitHub-hosted runners with no secrets, and only pushes to `main` deploy it, using a Cloudflare token (`CLOUDFLARE_WORKERS_TOKEN`) that can edit Workers in the account.
 
 **Known residual risks** (accepted for a single-owner homelab)
 
@@ -118,5 +121,5 @@ Applied manually unless noted (see per-component READMEs):
 
 - **Release**: app repo push → fully automatic.
 - **Manual redeploy**: Actions → *Deploy app* → `workflow_dispatch` (app + tag).
-- **New app**: create its namespace (plus the app Secret / `ghcr-pull` it needs) with `kubectl` before the first deploy. `deploy-app.sh` does not pass `--create-namespace`: Helm 4 creates the namespace via server-side apply, which needs `patch` on namespaces, and the runner's ClusterRole doesn't grant it.
+- **New app**: add its public health-check URL as `monitor` in `apps/_registry.yaml` (the uptime monitor's tests fail without it; see [monitor/README.md](monitor/README.md)). Create its namespace (plus the app Secret / `ghcr-pull` it needs) with `kubectl` before the first deploy. `deploy-app.sh` does not pass `--create-namespace`: Helm 4 creates the namespace via server-side apply, which needs `patch` on namespaces, and the runner's ClusterRole doesn't grant it.
 - **Config-only change**: edit `apps/<app>/values.yaml`, push to `main`, then run *Deploy app* with the tag left empty (`gh workflow run deploy-app.yaml -f app=<app>`); helm re-applies the current values. Don't run `scripts/deploy-app.sh` from the Pi host: the checkout there is stale, while CI checks out the latest `main` on every run.

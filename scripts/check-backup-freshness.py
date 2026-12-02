@@ -65,15 +65,22 @@ def main():
     problems += [f"{name} 是 0 byte" for name, size, _ in dumps if size == 0]
 
     if len(ordered) >= 2:
-        prev_name, prev = ordered[-2]
+        # 上傳中途失敗的那次也會留下目錄、只有一部分檔案（bucket lock 刪不掉，7 天後才由 lifecycle 刪；
+        # 2026-11-30 第一次上傳 openlawmaker.dump 失敗，留下 1.6 MB 的目錄，重試才成功）。只跟前一份比的話，
+        # 前一份就是失敗的那次、這次又少同一個檔案時看不出來。所以檔案跟保留期間內出現過的每一個檔名比，
+        # 大小跟最近一份檔案齊全的比。刪掉的資料庫會一直報到舊備份過期（7 天）。
+        earlier = ordered[:-1]
+        seen = set().union(*({f[0] for f in r} for _, r in earlier))
+        complete = [kv for kv in earlier if {f[0] for f in kv[1]} >= seen]
+        prev_name, prev = (complete or earlier)[-1]
         prev_total = sum(f[1] for f in prev)
         ratio = total / prev_total if prev_total else 1
-        print(f"總大小 {human(total)}，前一份 {prev_name} {human(prev_total)}（{ratio:.0%}）")
+        print(f"總大小 {human(total)}，最近一份齊全的 {prev_name} {human(prev_total)}（{ratio:.0%}）")
         if ratio < MIN_RATIO:
-            problems.append(f"總大小只有前一份的 {ratio:.0%}，dump 可能不完整")
-        missing = {f[0] for f in prev} - names
+            problems.append(f"總大小只有最近一份齊全的 {ratio:.0%}，dump 可能不完整")
+        missing = seen - names
         if missing:
-            problems.append("比前一份少了：" + "、".join(sorted(missing)))
+            problems.append("比之前的備份少了：" + "、".join(sorted(missing)))
 
     for p in problems:
         print(f"問題：{p}")

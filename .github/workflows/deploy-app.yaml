@@ -7,7 +7,7 @@ name: Deploy app
 # job1 commit-tag：在 GitHub-hosted 上 bump apps/<app>/values.yaml 的 image.tag（內建 GITHUB_TOKEN）
 # job2 deploy    ：在 in-cluster self-hosted runner 上 helm upgrade（讀剛 push 的 commit），
 #                  有設定 cdn 的 app 再清 Cloudflare 快取＋預熱（scripts/cdn-refresh.sh）
-# job3 notify    ：在 GitHub-hosted 上把結果（含快取清了沒）發到 Discord（secret DISCORD_WEBHOOK_URL）
+# job3 notify    ：在 GitHub-hosted 上把結果（含快取清了沒）發到 Discord（app 自己的 webhook，沒有就用 DISCORD_WEBHOOK_URL，見 notify）
 on:
   repository_dispatch:
     types: [deploy-app]
@@ -128,6 +128,8 @@ jobs:
 
   # 跑在 GitHub 的機器上，不是 Pi 上的 runner：commit-tag 失敗、或 runner 在部署中途掛掉時也照樣會發。
   # app／tag 只用 commit-tag 驗證過的 output（驗證沒過時是空的）。
+  # 有自己頻道的 app 發到自己的 webhook（openlawmaker：DISCORD_WEBHOOK_URL_OPENLAWMAKER，和網站每日排程的通知同一個頻道），
+  # 其他 app、或沒設那個 secret 時，發到共用的 DISCORD_WEBHOOK_URL（postgres 備份檢查也發這裡）。
   notify:
     needs: [commit-tag, deploy]
     if: always()
@@ -137,6 +139,7 @@ jobs:
       - name: Notify Discord
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_WEBHOOK_URL_OPENLAWMAKER: ${{ secrets.DISCORD_WEBHOOK_URL_OPENLAWMAKER }}
           APP: ${{ needs.commit-tag.outputs.app }}
           TAG: ${{ needs.commit-tag.outputs.tag }}
           DEPLOY: ${{ needs.deploy.result }}
@@ -157,5 +160,9 @@ jobs:
             *)       msg="🔴 $APP 部署失敗（$DEPLOY）" ;;
           esac
           msg=$(printf '%s\n<%s>' "$msg" "$RUN_URL")
+          case "$APP" in
+            openlawmaker) url=${DISCORD_WEBHOOK_URL_OPENLAWMAKER:-$DISCORD_WEBHOOK_URL} ;;
+            *)            url=$DISCORD_WEBHOOK_URL ;;
+          esac
           jq -n --arg c "$msg" '{content: $c, allowed_mentions: {parse: []}}' \
-            | curl -fsS -X POST -H 'Content-Type: application/json' --data @- "$DISCORD_WEBHOOK_URL"
+            | curl -fsS -X POST -H 'Content-Type: application/json' --data @- "$url"

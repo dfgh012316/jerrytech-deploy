@@ -1,6 +1,7 @@
 name: Check postgres backup
 
-# 每天檢查 R2 上最新的 postgres 備份（多久前、檔案齊不齊、大小有沒有暴跌），有問題就發 Discord。
+# 每天檢查 R2 上最新的 postgres 備份（多久前、檔案齊不齊、大小有沒有暴跌），結果發 Discord：有問題發 🔴，正常也發一則 🟢
+# （2026-12-02 起；之前只有手動跑才發正常，沒收到通知時分不出是「正常」還是「檢查沒跑」）。
 # 跑在 GitHub 的機器上，不是 Pi 上的 runner：Pi 掛掉或被入侵時，這個檢查照樣會發現「備份停了」。
 # 用只讀 token（Object Read only、只限備份 bucket），不是 Pi 上那把。需要的 secrets 見 bootstrap/postgres-backup/README.md。
 on:
@@ -11,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       notify_ok:
-        description: '備份正常時也發一則 Discord（測試 webhook 用）'
+        description: '備份正常時也發一則 Discord（排程跑一律會發）'
         type: boolean
         default: true
 
@@ -48,7 +49,7 @@ jobs:
           python3 scripts/check-backup-freshness.py < listing.json | tee report.txt
 
       - name: Notify Discord (OK)
-        if: success() && github.event_name == 'workflow_dispatch' && inputs.notify_ok
+        if: success() && (github.event_name == 'schedule' || inputs.notify_ok)
         run: |
           msg=$(printf '🟢 Postgres 備份檢查正常\n```\n%s\n```' "$(head -c 1700 report.txt)")
           jq -n --arg c "$msg" '{content: $c, allowed_mentions: {parse: []}}' \

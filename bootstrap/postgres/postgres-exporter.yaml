@@ -1,0 +1,76 @@
+# postgres-exporter: pg_stat_statements (per-query calls and total time) plus per-database
+# size, activity and tuple counts, scraped by the minimal Prometheus in `monitoring`
+# (bootstrap/monitoring/prometheus-values.yaml, job `postgres-exporter`).
+# Needs the Secret `postgres-exporter` (key `dsn`) and the role/extension from README "Slow query metrics".
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres-exporter
+  namespace: shared
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres-exporter
+  template:
+    metadata:
+      labels:
+        app: postgres-exporter
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+      containers:
+      - name: exporter
+        image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+        args:
+        # Only what slow-query analysis needs; the defaults (settings, per-table stats,
+        # locks, WAL, replication...) would add a few thousand series to a 500MB TSDB.
+        - --collector.stat_statements
+        - --collector.stat_statements.include_query
+        - --collector.stat_statements.query_length=300
+        - --collector.stat_statements.exclude_users=postgres_exporter
+        - --no-collector.locks
+        - --no-collector.replication
+        - --no-collector.replication_slots
+        - --no-collector.settings
+        - --no-collector.stat_archiver
+        - --no-collector.stat_bgwriter
+        - --no-collector.stat_progress_vacuum
+        - --no-collector.stat_replication
+        - --no-collector.stat_user_tables
+        - --no-collector.statio_user_tables
+        - --no-collector.wal
+        - --web.disable-exporter-metrics
+        env:
+        - name: DATA_SOURCE_NAME
+          valueFrom:
+            secretKeyRef:
+              name: postgres-exporter
+              key: dsn
+        ports:
+        - name: metrics
+          containerPort: 9187
+        resources:
+          requests:
+            cpu: 10m
+            memory: 16Mi
+          limits:
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-exporter
+  namespace: shared
+spec:
+  selector:
+    app: postgres-exporter
+  ports:
+  - name: metrics
+    port: 9187

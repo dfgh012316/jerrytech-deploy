@@ -22,6 +22,7 @@ what bounds disk use on the SD card):
 | `kubelet-resource` | kubelet `/metrics/resource` | Same data as metrics-server: `node_memory_working_set_bytes` is `kubectl top node` |
 | `kubernetes-nodes-cadvisor` | kubelet `/metrics/cadvisor` | Per-cgroup memory/CPU for `/`, `/system.slice/k3s.service` and each pod/container |
 | `node-exporter` | DaemonSet | Host `/proc/meminfo`, vmstat, filesystem, thermal |
+| `postgres-exporter` | `shared/postgres-exporter` (see `../postgres/README.md`) | Slow queries: `pg_stat_statements` top 100 by total time (calls, seconds, rows, block I/O, query text), per-database size and activity |
 
 kubelet `/metrics` (~31k series) and annotation-based pod/service discovery are
 disabled. node-exporter runs without `hostNetwork`, so it doesn't listen on the
@@ -42,6 +43,16 @@ kubectl get --raw '/api/v1/namespaces/monitoring/services/prometheus-server:80/p
 ```
 
 Web UI: `kubectl -n monitoring port-forward svc/prometheus-server 9090:80`.
+
+Slow queries (ms per call over the last hour, with the query text):
+
+```promql
+1000 * rate(pg_stat_statements_seconds_total{datname="openlawmaker"}[1h])
+  / rate(pg_stat_statements_calls_total{datname="openlawmaker"}[1h])
+  * on (queryid) group_left (query) max by (queryid, query) (pg_stat_statements_query_id)
+```
+
+Swap `[1h]` for `[1d]` and compare with `offset 7d` to see a query slowing down as data grows.
 
 ## Full stack (preserved, not deployed)
 

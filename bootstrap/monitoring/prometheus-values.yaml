@@ -68,3 +68,8 @@ scrapeConfigs:
     static_configs:
       - targets:
           - prometheus-prometheus-node-exporter.monitoring.svc:9100
+  # pg_stat_statements top 100 + per-database size/activity (bootstrap/postgres/postgres-exporter.yaml).
+  postgres-exporter:
+    static_configs:
+      - targets:
+          - postgres-exporter.shared.svc:9187

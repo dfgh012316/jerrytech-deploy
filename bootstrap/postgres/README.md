@@ -48,11 +48,17 @@ with their text, to the minimal Prometheus (job `postgres-exporter`, see
    in the database the exporter connects to):
 
    ```sql
+   -- pg_stat_statements records utility statements verbatim (password included) and the
+   -- exporter ships query text to Prometheus: keep this session out of it.
+   SET pg_stat_statements.track_utility = off;
    CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
    CREATE ROLE postgres_exporter LOGIN PASSWORD '<PASSWORD>';
    GRANT pg_monitor TO postgres_exporter;
    GRANT CONNECT ON DATABASE postgres TO postgres_exporter;
    ```
+
+   Feed the SQL through stdin (`kubectl exec -i … psql <<SQL`), not `-c`, so the password
+   stays off command lines.
 
 3. Create the Secret (do NOT commit the password) and apply the exporter:
 

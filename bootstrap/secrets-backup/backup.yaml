@@ -1,0 +1,124 @@
+# 每天把叢集裡手動建立的 Secret 匯出成一個 JSON（kind: List），上傳到 Cloudflare R2，重建叢集時一次 kubectl apply 回去。
+# R2 上的路徑：<bucket>/k3s-secrets/<UTC 時間戳>/secrets.json。**沒有加密**（2026-12-06 決定，理由與誰讀得到見 README）。
+# 不備份：kube-system（k3s 自己會重建）、helm 的 release 紀錄、ServiceAccount token、actions-runner/runner-pat（重建時到 GitHub 重發）。
+# 需要：rbac.yaml（手動 apply 一次）、Secret r2-backup（ns shared，跟 postgres-backup 共用）。
+# 合併到 main 後由 .github/workflows/secrets-backup.yaml 自動 apply，不要手動改叢集上的物件。
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: secrets-backup
+  namespace: shared
+spec:
+  # timeZone 一定要寫：不寫時 k3s 依 Pi 主機的時區（Asia/Taipei）解讀 schedule，不是 UTC。
+  # 03:30：錯開 03:00 的 postgres-backup（約 7 分鐘）。
+  timeZone: Asia/Taipei
+  schedule: "30 3 * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app: secrets-backup
+        spec:
+          serviceAccountName: secrets-backup
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1001 # actions-runner image 的 runner 使用者；rclone 也以非 root 執行
+            runAsGroup: 1001
+            fsGroup: 1001
+          initContainers:
+            # 用自家的 runner image（kubectl＋jq，版本對齊 k3s），不引入另一個看得到全部 Secret 的第三方 image。
+            - name: export
+              image: ghcr.io/dfgh012316/jerrytech-runner:latest
+              env:
+                # 不備份的 Secret（namespace/name，空白分隔）
+                - name: SKIP
+                  value: actions-runner/runner-pat
+              command: ["bash", "-ceu"]
+              args:
+                - |
+                  set -o pipefail
+                  kubectl get secrets -A -o json \
+                    --field-selector 'metadata.namespace!=kube-system,type!=helm.sh/release.v1,type!=kubernetes.io/service-account-token' \
+                  | jq --arg skip "$SKIP" '
+                      # 只留還原需要的欄位；uid、resourceVersion 這類欄位留著的話，新叢集 apply 會失敗。
+                      ($skip | split(" ")) as $skip
+                      | {apiVersion: "v1", kind: "List", items: [
+                          .items[]
+                          | select((.metadata.namespace + "/" + .metadata.name) | IN($skip[]) | not)
+                          | {apiVersion, kind, type, immutable, data,
+                             metadata: {
+                               name: .metadata.name,
+                               namespace: .metadata.namespace,
+                               labels: .metadata.labels,
+                               annotations: ((.metadata.annotations // {}) | del(."kubectl.kubernetes.io/last-applied-configuration"))
+                             }}
+                          | del(.. | nulls)
+                        ]}' > /backup/secrets.json
+                  n=$(jq '.items | length' /backup/secrets.json)
+                  [ "$n" -gt 0 ] || { echo "沒有匯出任何 Secret"; exit 1; }
+                  # 只印名稱，不印值
+                  echo "exported $n secrets:"
+                  jq -r '.items[] | "  " + .metadata.namespace + "/" + .metadata.name' /backup/secrets.json
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits: { cpu: 500m, memory: 256Mi }
+              volumeMounts:
+                - { name: backup, mountPath: /backup }
+          containers:
+            - name: upload
+              image: rclone/rclone:1.68.2
+              env:
+                - name: R2_ACCOUNT_ID
+                  valueFrom: { secretKeyRef: { name: r2-backup, key: R2_ACCOUNT_ID } }
+                - name: R2_BUCKET
+                  valueFrom: { secretKeyRef: { name: r2-backup, key: R2_BUCKET } }
+                - name: RCLONE_CONFIG_R2_TYPE
+                  value: s3
+                - name: RCLONE_CONFIG_R2_PROVIDER
+                  value: Cloudflare
+                - name: RCLONE_CONFIG_R2_ENDPOINT
+                  value: https://$(R2_ACCOUNT_ID).r2.cloudflarestorage.com
+                - name: RCLONE_CONFIG_R2_ACCESS_KEY_ID
+                  valueFrom: { secretKeyRef: { name: r2-backup, key: R2_ACCESS_KEY_ID } }
+                - name: RCLONE_CONFIG_R2_SECRET_ACCESS_KEY
+                  valueFrom: { secretKeyRef: { name: r2-backup, key: R2_SECRET_ACCESS_KEY } }
+                # R2 token 只給單一 bucket 的物件權限，不能檢查或建立 bucket。
+                - name: RCLONE_S3_NO_CHECK_BUCKET
+                  value: "true"
+                - name: HOME
+                  value: /tmp
+              command: ["sh", "-ceu"]
+              args:
+                - |
+                  # 每次寫進新的目錄；過期由 R2 的 lifecycle rule 刪（prefix k3s-secrets/，見 README）。
+                  ts=$(date -u +%Y-%m-%dT%H%M%SZ)
+                  rclone copy --immutable /backup "r2:$R2_BUCKET/k3s-secrets/$ts"
+                  rclone lsl "r2:$R2_BUCKET/k3s-secrets/$ts"
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: { cpu: 50m, memory: 32Mi }
+                limits: { cpu: 500m, memory: 128Mi }
+              volumeMounts:
+                - { name: backup, mountPath: /backup, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            # 明文只放在記憶體裡，不落到 Pi 的磁碟
+            - name: backup
+              emptyDir: { medium: Memory, sizeLimit: 16Mi }
+            - { name: tmp, emptyDir: {} }

@@ -32,7 +32,8 @@ External traffic is routed through **Cloudflare Tunnel** (Zero Trust) — no Loa
 │   ├── common-config/
 │   ├── monitoring/               # minimal Prometheus + preserved full-stack values
 │   ├── postgres/
-│   └── postgres-backup/          # daily pg_dump → Cloudflare R2; applied by postgres-backup.yaml
+│   ├── postgres-backup/          # daily pg_dump → Cloudflare R2; applied by postgres-backup.yaml
+│   └── secrets-backup/           # daily export of hand-made Secrets → Cloudflare R2 (unencrypted); applied by secrets-backup.yaml
 ├── charts/app/                   # generic Helm chart for all services
 ├── monitor/                      # Cloudflare Worker: checks every app from outside every 5 min → Discord
 ├── scripts/
@@ -47,6 +48,8 @@ External traffic is routed through **Cloudflare Tunnel** (Zero Trust) — no Loa
     ├── runner-auto-update.yaml   # daily: bump actions-runner base image → build → restart the runner
     ├── runner-selftest.yaml      # manual: runner tools / in-cluster kubectl & helm / RBAC check
     ├── postgres-backup.yaml      # push to main (or manual): kubectl apply bootstrap/postgres-backup
+    ├── postgres-backup-check.yaml # daily on GitHub-hosted: are the Postgres and Secret backups in R2 fresh? → Discord
+    ├── secrets-backup.yaml       # push to main (or manual): kubectl apply bootstrap/secrets-backup/backup.yaml
     └── monitor.yaml              # PR: test the uptime monitor; push to main: deploy it to Cloudflare
 ```
 
@@ -91,7 +94,7 @@ This is a **public** repo whose workflows can deploy through a **self-hosted run
 - Third-party actions are pinned to commit SHAs (version in a trailing comment). Dependabot proposes updates monthly with a 7-day cooldown; major versions come as separate PRs.
 - Workflows are checked with [zizmor](https://github.com/zizmorcore/zizmor) (`uvx zizmor --offline .github`: no errors or warnings) and [actionlint](https://github.com/rhysd/actionlint).
 - The cluster exposes no Service outside itself: every Service is `ClusterIP`, with no Ingress, NodePort or LoadBalancer. Web traffic and remote SSH come in through Cloudflare Tunnel. `ssh.jerrytech.me` sits behind a Cloudflare Access policy, and sshd accepts public keys only.
-- Secrets are created out-of-band with `kubectl create secret` and never committed.
+- Secrets are created out-of-band with `kubectl create secret` and never committed. A daily CronJob copies them to the private R2 backup bucket (`bootstrap/secrets-backup`), except the runner PAT.
 - The uptime monitor (`monitor.yaml`) never touches the self-hosted runner: PRs only run its tests on GitHub-hosted runners with no secrets, and only pushes to `main` deploy it, using a Cloudflare token (`CLOUDFLARE_WORKERS_TOKEN`) that can edit Workers in the account.
 
 **Known residual risks** (accepted for a single-owner homelab)
@@ -99,6 +102,7 @@ This is a **public** repo whose workflows can deploy through a **self-hosted run
 - The runner is long-lived (not `--ephemeral`), and its ClusterRole grants `*` on pods, workloads and Secrets in every namespace. No Pod Security admission is enforced, so code running on the runner effectively has root on the node.
 - The runner pod holds a PAT that can manage this repo's runners (classic `repo` scope or fine-grained *Administration: write*).
 - No NetworkPolicy: every pod can reach every other pod, including PostgreSQL.
+- The Secret backups in R2 are not encrypted. Anyone holding a token for the backup bucket can read them, including the read-only token in this repo's Actions secrets. They already could read the Postgres dumps.
 
 ## Chart (`charts/app`)
 
@@ -116,6 +120,7 @@ Applied manually unless noted (see per-component READMEs):
 - [monitoring](bootstrap/monitoring/README.md) — minimal Prometheus (metrics history, no Grafana)
 - [postgres](bootstrap/postgres/README.md)
 - [postgres-backup](bootstrap/postgres-backup/README.md) — daily backup to Cloudflare R2. `postgres-backup.yaml` applies the CronJob on every push to `main` that changes it; the `r2-backup` Secret is created manually.
+- [secrets-backup](bootstrap/secrets-backup/README.md) — daily export of the hand-made Secrets to the same R2 bucket. `secrets-backup.yaml` applies the CronJob; `rbac.yaml` is applied by hand once.
 
 ## Day-2 Operations
 

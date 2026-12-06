@@ -19,13 +19,45 @@ spec:
       labels:
         app: postgres
     spec:
+      # Fast shutdown (the image's STOPSIGNAL is SIGINT) ends with a checkpoint that writes every
+      # dirty page in shared_buffers. Up to 512MB on the SD card can take longer than the default 30s;
+      # a SIGKILL there means crash recovery on the next start.
+      terminationGracePeriodSeconds: 120
       containers:
       - name: postgres
         image: postgres:18.6-bookworm
+        # Any change here restarts PostgreSQL: every app loses its connections briefly.
+        # Sizing and the measurements behind it: README "Tuning".
+        args:
         # pg_stat_statements: per-query call counts and time, exported to Prometheus by
-        # postgres-exporter.yaml (README "Slow query metrics"). Changing
-        # shared_preload_libraries restarts PostgreSQL: every app loses its connections briefly.
-        args: ["-c", "shared_preload_libraries=pg_stat_statements"]
+        # postgres-exporter.yaml (README "Slow query metrics").
+        - -c
+        - shared_preload_libraries=pg_stat_statements
+        - -c
+        - shared_buffers=512MB
+        # What the planner may assume is cached: the container limit (3Gi) minus shared_buffers
+        # and working memory. Page cache is charged to this container, so it can't use more.
+        - -c
+        - effective_cache_size=2GB
+        # Per sort/hash node (hash nodes get 2x). The default 4MB sent openlawmaker's issue
+        # queries to temp files: about 8GB a day written to the SD card.
+        - -c
+        - work_mem=32MB
+        - -c
+        - maintenance_work_mem=128MB
+        # One query may not spill more than this: the disk has a few GB free, and a runaway
+        # query should fail instead of filling it.
+        - -c
+        - temp_file_limit=2GB
+        # Log every temp file of 10MB or more (with its query), to find what still spills.
+        - -c
+        - log_temp_files=10MB
+        # Most WAL is full-page images written after each checkpoint. Fewer checkpoints and
+        # compressed images write much less to the disk; crash recovery gets a little longer.
+        - -c
+        - checkpoint_timeout=15min
+        - -c
+        - wal_compression=lz4
         env:
         - name: POSTGRES_PASSWORD
           valueFrom:
@@ -37,6 +69,10 @@ spec:
         volumeMounts:
         - name: pg-data
           mountPath: /var/lib/postgresql
+        # Parallel queries share memory through /dev/shm. The container default is 64MB, too small
+        # once work_mem is 32MB ("could not resize shared memory segment"). Counts toward the limit.
+        - name: dshm
+          mountPath: /dev/shm
         startupProbe:
           exec:
             command: ["pg_isready", "-U", "postgres"]
@@ -49,9 +85,16 @@ spec:
         resources:
           requests:
             cpu: 100m
-            memory: 256Mi
+            memory: 1Gi
+          # 2Gi was OOM-killed once (2026-11-18). Includes page cache, which the kernel reclaims
+          # first; see README "Tuning" for the breakdown.
           limits:
-            memory: 2Gi
+            memory: 3Gi
+      volumes:
+      - name: dshm
+        emptyDir:
+          medium: Memory
+          sizeLimit: 256Mi
   volumeClaimTemplates:
   - metadata:
       name: pg-data

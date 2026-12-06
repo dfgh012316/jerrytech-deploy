@@ -27,6 +27,11 @@ env:
   # 每天送出發言摘要的估價上限（美元）；每天新發言約 25 段、約 $0.25。
   - name: DAILY_MAX_USD
     value: "1"
+  # 這個月 llm_spend 的合計到這個數，summarize 就不再送（openlawmaker CLAUDE.md「LLM 花費的月上限」；沒設是月預算 10 的 3 倍＝30）。
+  # 2026-12-06 使用者決定調高：12 月前 6 天已 23.82——講者校正、會議爭點、段落歸議題的整屆回填約 18，
+  # 加上照帳單補記的試做 3.67（試做從此也記進 llm_spend，openlawmaker #382）。沒有回填的日子一天約 0.1–0.7。
+  - name: MONTHLY_MAX_USD
+    value: "60"
 commonConfigMapName: ""
 secret:
   enabled: true

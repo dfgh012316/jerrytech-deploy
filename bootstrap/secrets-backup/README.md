@@ -1,10 +1,13 @@
 # Secrets backup
 
-每天台北 03:30 把叢集裡手動建立的 Secret 匯出成一個 JSON（`kind: List`），上傳到跟 postgres-backup 同一個 R2 bucket：
-`<bucket>/k3s-secrets/<UTC 時間戳>/secrets.json`，保留 7 天。重建叢集時（SD 卡壞掉、換新的 Pi、搬到別台機器）一次 `kubectl apply` 回去。
+把叢集裡手動建立的 Secret 匯出成一個 JSON（`kind: List`），上傳到跟 postgres-backup 同一個 R2 bucket：
+`<bucket>/k3s-secrets/<UTC 時間戳>/secrets.json`。重建叢集時（SD 卡壞掉、換新的 Pi、搬到別台機器）一次 `kubectl apply` 回去。
 
 叢集裡其他東西都重建得回來：chart、values、bootstrap manifest 在 git 裡，資料庫有 postgres-backup。只有 `kubectl create secret`
 手動建立的 Secret 不在任何地方，這就是它要補的缺口。
+
+**手動跑，不排程**：Secret 很少變，**新增、修改或輪替任何 Secret 之後跑一次**（見下方「備份」）。忘了跑，備份就停在舊的值，
+要到還原時才會發現。
 
 ## 備份哪些
 
@@ -18,7 +21,7 @@
 | `actions-runner/runner-pat` | GitHub PAT，權限可能涵蓋這個帳號的所有 repo。重建時照 [actions-runner](../actions-runner/README.md) 到 GitHub 重發一把 |
 
 每個 Secret 只留 `type`、`data`、`immutable`、name、namespace、labels、annotations（拿掉 `last-applied-configuration`）；
-`uid`、`resourceVersion` 這類欄位留著的話，在新叢集 apply 會失敗。要排除其他 Secret，改 `backup.yaml` 的 `SKIP`（`namespace/name`，空白分隔）。
+`uid`、`resourceVersion` 這類欄位留著的話，在新叢集 apply 會失敗。要排除其他 Secret，改 `job.yaml` 的 `SKIP`（`namespace/name`，空白分隔）。
 
 ## 沒有加密
 
@@ -35,30 +38,29 @@
 
 ## 第一次設定
 
-1. 套用 RBAC（ServiceAccount `shared/secrets-backup`，只能 list Secret）。runner 沒有 RBAC 物件的權限，所以要手動：
+套用 RBAC（ServiceAccount `shared/secrets-backup`，只能 list Secret）。runner 沒有 RBAC 物件的權限，所以要手動：
 
-   ```sh
-   ssh <pi> 'sudo k3s kubectl --context default apply -f -' < bootstrap/secrets-backup/rbac.yaml
-   ```
+```sh
+ssh <pi> 'sudo k3s kubectl --context default apply -f -' < bootstrap/secrets-backup/rbac.yaml
+```
 
-2. Cloudflare 後台 → R2 → bucket → Settings → Object lifecycle rules：加一條 prefix `k3s-secrets/`、**7 天後刪除**。
-   沒有這條，換掉的舊 Secret 會一直留在 bucket 裡。不需要另外加 bucket lock：Secret 本來就還在叢集裡，被刪掉的損失只是少一份備份。
-3. `backup.yaml` 合併到 main 後，`.github/workflows/secrets-backup.yaml` 會 apply CronJob。叢集重建後要重套時跑
-   `gh workflow run secrets-backup.yaml`。
-4. 手動跑一次確認（export 只印 Secret 的名稱，不印值）：
+**不要**幫 `k3s-secrets/` 加 R2 的 lifecycle rule：備份是手動跑的，自動過期會把唯一的一份刪掉。也不用加 bucket lock：
+Secret 本來就還在叢集裡，被刪掉的損失只是少一份備份。
 
-   ```sh
-   kubectl --context default -n shared create job secrets-backup-test --from=cronjob/secrets-backup
-   kubectl --context default -n shared logs job/secrets-backup-test -c export
-   kubectl --context default -n shared logs job/secrets-backup-test -c upload
-   ```
+## 備份
 
-新增或輪替 Secret 之後，下一次排程就會備份到；要馬上備份就照第 4 步手動跑一次。
+在 repo 裡（manifest 從本機餵過去，Pi 上的 checkout 是舊的）：
 
-## 檢查
+```sh
+job=$(ssh <pi> 'sudo k3s kubectl --context default create -f - -o name' < bootstrap/secrets-backup/job.yaml)
+ssh <pi> "sudo k3s kubectl --context default -n shared wait --for=condition=complete --timeout=10m $job \
+  && sudo k3s kubectl --context default -n shared logs $job -c export \
+  && sudo k3s kubectl --context default -n shared logs $job -c upload"
+```
 
-`.github/workflows/postgres-backup-check.yaml` 每天台北 07:30 也會看 `k3s-secrets/` 最新一份是不是 26 小時內、是不是 0 byte
-（`scripts/check-secrets-backup.py`），結果跟 Postgres 的檢查一起發到 Discord。
+`export` 的 log 只列出備份了哪些 Secret（名稱，不印值），`upload` 列出 R2 上的檔案。Job 跑完 7 天後自動刪掉。
+
+舊的備份不會自動刪。每份只有幾 KB，留著無妨；輪替時在供應商那邊撤銷了的值，留在舊備份裡也用不了。要清的話用 Cloudflare 後台刪。
 
 ## 還原
 
@@ -71,4 +73,4 @@ kubectl --context default apply -f restore/secrets.json
 ```
 
 接著照 [actions-runner](../actions-runner/README.md) 重建 `runner-pat`，再照 [postgres-backup](../postgres-backup/README.md) 還原資料庫。
-用同一天的兩份備份：`shared/postgres-secrets` 的密碼要跟 `globals.sql` 還原進去的密碼雜湊對得上，不然 postgres-backup 會連不上。
+`shared/postgres-secrets` 的密碼要跟 `globals.sql` 還原進去的密碼雜湊對得上，不然 postgres-backup 會連不上：改過 `postgres` 的密碼，就要重跑一次 Secret 備份。

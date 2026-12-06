@@ -1,0 +1,31 @@
+# secrets-backup CronJob 的身分：只能 list 全叢集的 Secret，不能改、不能刪。
+# 手動 apply 一次（runner 的 ClusterRole 沒有 RBAC 物件的權限，CI 套不了）：
+#   ssh <pi> 'sudo k3s kubectl --context default apply -f -' < bootstrap/secrets-backup/rbac.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: secrets-backup
+  namespace: shared
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: secrets-backup
+rules:
+  # `kubectl get secrets -A` 只需要 list
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: secrets-backup
+subjects:
+  - kind: ServiceAccount
+    name: secrets-backup
+    namespace: shared
+roleRef:
+  kind: ClusterRole
+  name: secrets-backup
+  apiGroup: rbac.authorization.k8s.io

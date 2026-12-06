@@ -71,6 +71,41 @@ with their text, to the minimal Prometheus (job `postgres-exporter`, see
 Counters reset when PostgreSQL restarts or someone runs `pg_stat_statements_reset()`;
 `rate()` handles both.
 
+## Tuning
+
+Settings are `-c` args in `postgres.yaml`; everything else is the image default. Sized on
+2026-12-06 from these measurements:
+
+| Before | Seen | Change |
+|---|---|---|
+| `work_mem` 4MB | `temp_bytes` 202GB in 18 days, about 8GB a day of temp files from openlawmaker's issue queries (`pg_stat_statements.temp_blks_written`); the SD card took 9–15GB of writes a day | `work_mem` 32MB, `temp_file_limit` 2GB, `log_temp_files` 10MB |
+| limit 2Gi | OOM-killed 2026-11-18 02:08 (crash recovery, every app lost its connections); working set about 1.7GB most days | limit 3Gi, request 1Gi |
+| `shared_buffers` 128MB | openlawmaker is 3.4GB; cache hit 95.8% | `shared_buffers` 512MB, `effective_cache_size` 2GB |
+| `checkpoint_timeout` 5min, no WAL compression | about 650MB of WAL a day, mostly full-page images | 15min, `wal_compression=lz4` |
+| `/dev/shm` 64MB | fine with 4MB `work_mem` | 256Mi memory-backed `emptyDir` |
+
+Worst case inside the 3Gi limit: 512MB shared buffers + up to 256MB `/dev/shm` + about 100MB for
+connections + a few concurrent queries at 32MB per sort node (64MB per hash node) + up to three
+autovacuum workers at `maintenance_work_mem`. The rest is page cache, which the kernel reclaims
+before it kills anything.
+
+**Apply** at a quiet hour, not near the 03:00 backup or openlawmaker's 04:00 job. The pod restarts,
+so every app loses its database for about a minute. Pipe the file from a fresh checkout (the copy
+on the Pi is stale):
+
+```sh
+ssh <pi> 'sudo k3s kubectl diff -f -'  < bootstrap/postgres/postgres.yaml
+ssh <pi> 'sudo k3s kubectl apply -f -' < bootstrap/postgres/postgres.yaml
+ssh <pi> 'sudo k3s kubectl -n shared rollout status statefulset/postgres'
+```
+
+**Check afterwards:** `SHOW work_mem;` and friends; `pg_stat_database.temp_bytes` growth per day;
+SD card writes (`increase(node_disk_written_bytes_total{device="mmcblk0"}[1d])`); temp file lines
+in `kubectl logs -n shared postgres-0`; no `Memory cgroup out of memory` in `journalctl -k`.
+
+Left at the default on purpose: `random_page_cost` (4). Lower it to about 1.1 after the move to
+an NVMe SSD, as its own change, so plan changes can be told apart from these.
+
 ## Storage and upgrades
 
 - Image: `postgres:18.6-bookworm` (ARM64 supported).

@@ -19,7 +19,7 @@ what bounds disk use on the SD card):
 
 | Job | Source | Use |
 |-----|--------|-----|
-| `kubelet-resource` | kubelet `/metrics/resource` | Same data as metrics-server: `node_memory_working_set_bytes` is `kubectl top node` |
+| `kubelet-resource` | kubelet `/metrics/resource` | Same data as metrics-server: `node_memory_working_set_bytes` is `kubectl top node`. Its `container_*` CPU, memory and start-time metrics are dropped: cAdvisor has the same ones, and `sum()` counted both |
 | `kubernetes-nodes-cadvisor` | kubelet `/metrics/cadvisor` | Per-cgroup memory/CPU for `/`, `/system.slice/k3s.service` and each pod/container |
 | `node-exporter` | DaemonSet | Host `/proc/meminfo`, vmstat, filesystem, thermal |
 | `postgres-exporter` | `shared/postgres-exporter` (see `../postgres/README.md`) | Slow queries: `pg_stat_statements` top 100 by total time (calls, seconds, rows, block I/O, query text), per-database size and activity |
@@ -40,6 +40,13 @@ Query through the API server proxy (no port-forward needed):
 
 ```sh
 kubectl get --raw '/api/v1/namespaces/monitoring/services/prometheus-server:80/proxy/api/v1/query?query=node_memory_working_set_bytes'
+```
+
+CPU per pod, in cores. `container!=""` leaves out cAdvisor's pod-level total,
+which already includes the containers:
+
+```promql
+sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!=""}[5m]))
 ```
 
 Web UI: `kubectl -n monitoring port-forward svc/prometheus-server 9090:80`.

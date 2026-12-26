@@ -2,7 +2,7 @@
 
 每天把共用 PostgreSQL（ns `shared`）的每個業務 db 用 `pg_dump -Fc` 備份到 Cloudflare R2，連同 roles（`pg_dumpall --globals-only`）。
 R2 路徑 `<bucket>/postgres/<UTC 時間戳>/<db>.dump` 與 `globals.sql`（例：`postgres/2026-11-14T190001Z/`），保留 7 天。
-每天台北 03:00 執行（`timeZone: Asia/Taipei`），所以時間戳是前一天的 UTC 日期。保留與防刪不在 CronJob 裡，見下方「保留期限與防刪」。
+每天台北 03:00 執行（`timeZone: Asia/Taipei`），所以時間戳是前一天的 UTC 日期。上傳限速約 30 Mbps（`--bwlimit 3.6M`），避免塞滿 Pi 的網路、拖慢網站。保留與防刪不在 CronJob 裡，見下方「保留期限與防刪」。
 
 CronJob 由 `.github/workflows/postgres-backup.yaml` 管：`backup.yaml` 合併到 main 就會 apply，叢集重建後要重套時跑
 `gh workflow run postgres-backup.yaml`。Secret 不在 git 裡，照下面手動建。

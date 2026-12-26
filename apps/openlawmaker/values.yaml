@@ -11,10 +11,12 @@ image:
 # Deployment 與 CronJob 共用。server 平常約 80Mi（委員照片、字型常駐），畫分享圖時更高；每日排程讀整份 IVOD 列表（約 40MB 原始 JSON）時較高。
 # limits 2026-11-08 從 500m／384Mi 放寬：沒命中 Cloudflare 快取的請求每秒約 0.3 個時，500m 在有在跑的 CFS 週期裡 88% 被 throttle，
 # 分享圖一度要等 27 秒，記憶體尖峰 294Mi。Pi 4 核平常只用約 0.3 核、可用記憶體約 5.8GB。
+# 記憶體 2026-12-26 從 768Mi 調到 1536Mi：當天 18:16 server 被 OOM kill 一次（平常約 300Mi）。先擋著，程式的修正在 openlawmaker #475，
+# 上線後再看要不要調回來。
 resources:
   limits:
     cpu: "2"
-    memory: 768Mi
+    memory: 1536Mi
   requests:
     cpu: 50m
     memory: 64Mi

@@ -64,6 +64,12 @@ scrapeConfigs:
     metrics_path: /metrics/resource
     kubernetes_sd_configs:
       - role: node
+    # cAdvisor exports these three under the same names; keeping both made
+    # sum() over containers count everything twice.
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: container_(cpu_usage_seconds_total|memory_working_set_bytes|start_time_seconds)
+        action: drop
   node-exporter:
     static_configs:
       - targets:

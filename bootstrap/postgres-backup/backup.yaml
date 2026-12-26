@@ -96,7 +96,9 @@ spec:
                   # --immutable 讓 rclone 遇到已存在的檔案直接報錯，而不是嘗試覆寫。
                   # 不在這裡刪舊備份：過期由 R2 lifecycle rule 刪，Pi 上的 token 刪不掉 7 天內的備份。
                   ts=$(date -u +%Y-%m-%dT%H%M%SZ)
-                  rclone copy --immutable /backup "r2:$R2_BUCKET/postgres/$ts"
+                  # --bwlimit：不限速時上傳會塞滿 Pi 的 Wi-Fi，備份期間網站跟著變慢（2026-12-26 量到延遲 0.5–2.4 秒）。
+                  # 單位是 MiB/s，3.6M 約 30 Mbps；1.3GB 約傳 6 分鐘。改接網路線之後可以拿掉。
+                  rclone copy --immutable --bwlimit 3.6M /backup "r2:$R2_BUCKET/postgres/$ts"
                   rclone lsl "r2:$R2_BUCKET/postgres/$ts"
               securityContext:
                 allowPrivilegeEscalation: false

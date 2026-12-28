@@ -32,8 +32,10 @@ env:
   # 這個月 llm_spend 的合計到這個數，summarize 就不再送（openlawmaker CLAUDE.md「LLM 花費的月上限」；沒設是月預算 10 的 3 倍＝30）。
   # 2026-12-06 使用者決定調高：12 月前 6 天已 23.82——講者校正、會議爭點、段落歸議題的整屆回填約 18，
   # 加上照帳單補記的試做 3.67（試做從此也記進 llm_spend，openlawmaker #382）。沒有回填的日子一天約 0.1–0.7。
+  # 2026-12-28 使用者決定 60 → 70：12 月已 60.19（日常 20.19，其餘是功能回填與試做），當天的排程因此都沒送出摘要。
+  # 不能只刪掉這個變數來取消上限：沒設時是 30，會更早擋住。
   - name: MONTHLY_MAX_USD
-    value: "60"
+    value: "70"
 commonConfigMapName: ""
 secret:
   enabled: true

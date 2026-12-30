@@ -1,6 +1,6 @@
 image:
   repository: "dfgh012316/popofinder"
-  tag: "1f81480"
+  tag: "0933a67"
 resources:
   limits:
     cpu: 200m

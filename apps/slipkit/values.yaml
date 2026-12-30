@@ -2,7 +2,7 @@ imagePullSecrets:
   - name: ghcr-pull
 image:
   repository: "ghcr.io/dfgh012316/slipkit"
-  tag: "b6aa2c0"
+  tag: "aeab6a3"
 resources:
   limits:
     cpu: 500m

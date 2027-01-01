@@ -56,7 +56,9 @@ def main():
     if age_h > MAX_AGE_H:
         problems.append(f"最新一份是 {age_h:.1f} 小時前，超過 {MAX_AGE_H:g} 小時：備份可能停了")
 
-    names = {f[0] for f in latest}
+    names = {f[0] for f in latest if not f[0].endswith(".problem")}
+    # dump 步驟自己發現的問題（backup.yaml）：檔名就是內容，例如 openlawmaker.dump-blocked.problem
+    problems += [f"備份時發現問題：{f[0]}" for f in latest if f[0].endswith(".problem")]
     if "globals.sql" not in names:
         problems.append("缺 globals.sql")
     dumps = [f for f in latest if f[0].endswith(".dump")]
@@ -70,7 +72,7 @@ def main():
         # 前一份就是失敗的那次、這次又少同一個檔案時看不出來。所以檔案跟保留期間內出現過的每一個檔名比，
         # 大小跟最近一份檔案齊全的比。刪掉的資料庫會一直報到舊備份過期（7 天）。
         earlier = ordered[:-1]
-        seen = set().union(*({f[0] for f in r} for _, r in earlier))
+        seen = {f[0] for _, r in earlier for f in r if not f[0].endswith(".problem")}
         complete = [kv for kv in earlier if {f[0] for f in kv[1]} >= seen]
         prev_name, prev = (complete or earlier)[-1]
         prev_total = sum(f[1] for f in prev)

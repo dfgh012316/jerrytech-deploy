@@ -52,8 +52,27 @@ spec:
                 - |
                   dbs=$(psql -qAt -d postgres -c "SELECT datname FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres' ORDER BY 1")
                   for db in $dbs; do
-                    pg_dump -Fc -d "$db" -f "/backup/$db.dump"
-                    echo "dumped $db $(du -h "/backup/$db.dump" | cut -f1)"
+                    f="/backup/$db.dump"
+                    opts=()
+                    # openlawmaker 的讀者搜尋原始紀錄（searches）與它的收集狀態（search_collection）不進備份，只留表結構；
+                    # 月彙總（search_terms、search_months）要進備份（openlawmaker #551）。
+                    [ "$db" != openlawmaker ] || opts=(--exclude-table-data=public.searches --exclude-table-data=public.search_collection)
+                    pg_dump -Fc "${opts[@]}" -d "$db" -f "$f"
+                    if [ "$db" = openlawmaker ]; then
+                      # 上傳後 7 天內刪不掉，所以在這裡擋。問題寫成 *.problem 一起上傳，check-backup-freshness.py 看到就告警；
+                      # 這一步不以失敗結束，其他資料庫照樣備份。
+                      if ! toc=$(pg_restore -l "$f") || grep -Eq ' TABLE DATA [^ ]+ (searches|search_collection) ' <<<"$toc"; then
+                        rm -f "$f"
+                        echo "raw searches in the dump, or its contents cannot be listed; not uploaded" | tee "/backup/$db.dump-blocked.problem"
+                        continue
+                      fi
+                      for t in search_terms search_months; do
+                        if grep -Eq " TABLE [^ ]+ $t " <<<"$toc" && ! grep -Eq " TABLE DATA [^ ]+ $t " <<<"$toc"; then
+                          echo "no $t data in the dump" | tee "/backup/$db.no-$t.problem"
+                        fi
+                      done
+                    fi
+                    echo "dumped $db $(du -h "$f" | cut -f1)"
                   done
                   # roles 與權限（含密碼雜湊，bucket 必須是 private）
                   pg_dumpall --globals-only -f /backup/globals.sql

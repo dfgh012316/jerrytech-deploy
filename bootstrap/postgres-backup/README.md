@@ -52,6 +52,23 @@ CronJob 由 `.github/workflows/postgres-backup.yaml` 管：`backup.yaml` 合併�
 - 備份停掉（故障或被入侵）超過 7 天，lifecycle 會把最後幾份也刪掉，所以要盯「最新一份備份是多久前」。
 - 能登入 Cloudflare 帳號的人可以刪掉 lock rule，帳號本身要開 2FA。
 
+## openlawmaker 的搜尋紀錄
+
+openlawmaker 記錄讀者搜尋的字（openlawmaker #551），四張表分兩種：
+
+| 表 | 備份 |
+|---|---|
+| `searches`（原始紀錄，90 天）、`search_collection`（從何時起收集） | **只備份表結構**，資料用 `--exclude-table-data` 排除 |
+| `search_terms`（月彙總，24 個月）、`search_months`（每個月的資料涵蓋到哪裡） | 一起備份，還原後歷史趨勢還在 |
+
+dump 步驟在上傳前看 `pg_restore -l`：
+
+- 有原始紀錄的資料，或清單讀不出來：刪掉 `openlawmaker.dump`、不上傳，留下 `openlawmaker.dump-blocked.problem`。其他資料庫照常備份。
+- 有月彙總的表卻沒有它的資料：照樣上傳，另外留下 `openlawmaker.no-<表>.problem`。這一份不算完整備份。
+
+備份檢查看到 `*.problem` 就發 🔴。這四張表改名時，`backup.yaml` 要先改好。手動 dump（例如升級 PostgreSQL）也帶同樣的兩個 `--exclude-table-data`。
+還原 openlawmaker 之後的步驟（刪到期與提前刪過的詞、重新開始收集）在 openlawmaker 的 `docs/ops.md`「搜尋紀錄」。
+
 ## 備份檢查與告警
 
 `.github/workflows/postgres-backup-check.yaml` 每天台北 07:30 在 GitHub 的機器上（不是 Pi 上的 runner）列出 R2 的

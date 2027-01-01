@@ -43,6 +43,9 @@ the app label but cannot write. Separately verify no active Jobs or DB sessions.
 4. In a directory with mode `0700` and files with mode `0600`, save
    `pg_dumpall --globals-only` and `pg_dump -Fc --create` for each business database.
    The globals dump contains password hashes and must be treated as a secret.
+   For `openlawmaker`, add `--exclude-table-data=public.searches
+   --exclude-table-data=public.search_collection` (raw reader searches; see
+   `bootstrap/postgres-backup/README.md`).
 5. Restore globals with `psql -X -v ON_ERROR_STOP=1`; omit only the existing
    `CREATE ROLE postgres;` statement, retaining its `ALTER ROLE` settings.
    That `ALTER ROLE` carries the source server's password hash and replaces the

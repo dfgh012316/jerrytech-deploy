@@ -37,6 +37,10 @@ env:
   # 不能只刪掉這個變數來取消上限：沒設時是 30，會更早擋住。
   - name: MONTHLY_MAX_USD
     value: "100"
+  # 公報刊出前的紀錄全文用哪幾版 OpenFun 的 AI 修正稿，照優先順序（openlawmaker #456，docs/pipeline.md「AI 修正稿」）。
+  # 拿掉這兩行就退回語音辨識稿加講者校正。改動之後這些會議的爭點要重新整理：summarize asr-disputes-now（約 30 場、US$2）。
+  - name: AI_TRANSCRIPT_VERSIONS
+    value: "終結版-2,終結版-3"
 commonConfigMapName: ""
 secret:
   enabled: true

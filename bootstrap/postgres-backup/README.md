@@ -98,3 +98,5 @@ createdb -U postgres -O <owner> <db> && pg_restore -U postgres -d <db> restore/<
 ```
 
 新 db 預設 PUBLIC 有 CONNECT，還原後記得 `REVOKE CONNECT ON DATABASE <db> FROM PUBLIC`（見 `concepts/deployment` 的跨 db 隔離）。
+
+這樣還原不會帶回資料庫層級的設定（`ALTER DATABASE … SET`），照 [`bootstrap/postgres/README.md`](../postgres/README.md#per-database-settings) 的「Per-database settings」再設一次。

@@ -106,6 +106,19 @@ in `kubectl logs -n shared postgres-0`; no `Memory cgroup out of memory` in `jou
 Left at the default on purpose: `random_page_cost` (4). Lower it to about 1.1 after the move to
 an NVMe SSD, as its own change, so plan changes can be told apart from these.
 
+### Per-database settings
+
+Not in `postgres.yaml`: these live in the database itself, need no restart and apply to new
+connections only. `SELECT d.datname, s.setconfig FROM pg_db_role_setting s JOIN pg_database d ON
+d.oid = s.setdatabase;` lists them.
+
+| Database | Setting | Why |
+|---|---|---|
+| `openlawmaker` | `ALTER DATABASE openlawmaker SET idle_in_transaction_session_timeout = '10min';` (2027-01-02) | The PostgreSQL default is off. Five `psql` sessions, cut off on the client side on 2026-12-29, sat idle in a transaction for 4.5 days and kept read locks on 7 tables. `pg_dump` turns this limit off for itself, so the nightly backup is unaffected. |
+
+Undo with `ALTER DATABASE openlawmaker RESET idle_in_transaction_session_timeout;`. A restore made
+with `createdb` and `pg_restore` does not bring these back: run them again afterwards.
+
 ## Storage and upgrades
 
 - Image: `postgres:18.6-bookworm` (ARM64 supported).
